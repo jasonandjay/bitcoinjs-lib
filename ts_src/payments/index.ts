@@ -45,6 +45,8 @@ export interface Payment {
   redeemVersion?: number;
   scriptTree?: Taptree;
   witness?: Uint8Array[];
+  // Which copy of a duplicated leaf to spend, in script-tree order. 0 is the first.
+  leafIndex?: number;
 }
 
 export type PaymentCreator = (a: Payment, opts?: PaymentOpts) => Payment;

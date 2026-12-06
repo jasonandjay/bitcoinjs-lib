@@ -1,7 +1,7 @@
 import * as assert from 'assert';
 import BIP32Factory from 'bip32';
 import * as ecc from 'tiny-secp256k1';
-import { describe, it } from 'mocha';
+import { beforeEach, describe, it } from 'mocha';
 import * as bitcoin from 'bitcoinjs-lib';
 import { Taptree } from 'bitcoinjs-lib/src/types';
 import { LEAF_VERSION_TAPSCRIPT } from 'bitcoinjs-lib/src/payments/bip341';
@@ -15,7 +15,8 @@ const rng = (size: number) => randomBytes(size);
 const regtest = bitcoin.networks.regtest;
 
 describe('bitcoinjs-lib (Pay-to-Merkle-Root - BIP 360)', () => {
-  it('can generate a P2MR mainnet address (bc1z prefix) from BIP360 test vector', () => {
+  beforeEach(() => bitcoin.initEccLib(ecc));
+  it('unsafe: a depth-zero P2MR tree is anyone-can-spend and still matches the BIP vector', () => {
     const scriptTree: Taptree = {
       output: bitcoin.script.fromASM(
         'b617298552a72ade070667e86ca63b8f5789a9fe8731ef91202a91c9f3459007 OP_CHECKSIG',
@@ -41,12 +42,22 @@ describe('bitcoinjs-lib (Pay-to-Merkle-Root - BIP 360)', () => {
   });
 
   it('can generate a P2MR regtest address (bcrt1z prefix)', () => {
-    const leafKey = bip32.fromSeed(rng(64), regtest);
-    const leafPubkey = toXOnly(leafKey.publicKey);
-
-    const scriptTree: Taptree = {
-      output: bitcoin.script.fromASM(`${tools.toHex(leafPubkey)} OP_CHECKSIG`),
-    };
+    const keys = [
+      bip32.fromSeed(rng(64), regtest),
+      bip32.fromSeed(rng(64), regtest),
+    ];
+    const scriptTree: Taptree = [
+      {
+        output: bitcoin.script.fromASM(
+          `${tools.toHex(toXOnly(keys[0].publicKey))} OP_CHECKSIG`,
+        ),
+      },
+      {
+        output: bitcoin.script.fromASM(
+          `${tools.toHex(toXOnly(keys[1].publicKey))} OP_CHECKSIG`,
+        ),
+      },
+    ];
 
     const { address, output } = bitcoin.payments.p2mr({
       scriptTree,
@@ -62,80 +73,20 @@ describe('bitcoinjs-lib (Pay-to-Merkle-Root - BIP 360)', () => {
 
   it('can roundtrip P2MR address ↔ output via bitcoin.address', () => {
     const { address } = bitcoin.payments.p2mr({
-      scriptTree: {
-        output: bitcoin.script.fromASM(
-          'b617298552a72ade070667e86ca63b8f5789a9fe8731ef91202a91c9f3459007 OP_CHECKSIG',
-        ),
-      },
+      scriptTree: [
+        {
+          output: bitcoin.script.fromASM(
+            '44b178d64c32c4a05cc4f4d1407268f764c940d20ce97abfd44db5c3592b72fd OP_CHECKSIG',
+          ),
+        },
+        { output: bitcoin.script.fromASM('546170726f6f74') },
+      ],
     });
     assert.ok(address);
 
     const outputScript = bitcoin.address.toOutputScript(address);
     const recoveredAddress = bitcoin.address.fromOutputScript(outputScript);
     assert.strictEqual(recoveredAddress, address);
-  });
-
-  it('can create and sign a P2MR single-leaf script-path spend (OP_CHECKSIG)', () => {
-    const leafKey = bip32.fromSeed(rng(64), regtest);
-    const leafPubkey = toXOnly(leafKey.publicKey);
-
-    const leafScript = bitcoin.script.fromASM(
-      `${tools.toHex(leafPubkey)} OP_CHECKSIG`,
-    );
-
-    const scriptTree: Taptree = { output: leafScript };
-    const redeem = {
-      output: leafScript,
-      redeemVersion: LEAF_VERSION_TAPSCRIPT,
-    };
-
-    const { output, witness, address } = bitcoin.payments.p2mr({
-      scriptTree,
-      redeem,
-      network: regtest,
-    });
-
-    assert.ok(output && witness && address);
-    assert.strictEqual(witness.length, 2); // [script, controlBlock]
-
-    const controlBlock = witness[witness.length - 1];
-    // Single leaf: control block is just 1 byte (no Merkle path)
-    assert.strictEqual(controlBlock.length, 1);
-    assert.strictEqual(controlBlock[0] & 0xfe, LEAF_VERSION_TAPSCRIPT);
-    assert.strictEqual(controlBlock[0] & 1, 1); // parity bit always 1 for P2MR
-
-    // Build PSBT
-    const amount = 42e4;
-    const sendAmount = amount - 1e4;
-
-    const psbt = new bitcoin.Psbt({ network: regtest });
-    psbt.addInput({
-      hash: Buffer.alloc(32, 1), // mock txid
-      index: 0,
-      witnessUtxo: { value: BigInt(amount), script: output },
-    });
-    psbt.updateInput(0, {
-      tapLeafScript: [
-        {
-          leafVersion: redeem.redeemVersion,
-          script: redeem.output,
-          controlBlock,
-        },
-      ],
-    });
-    psbt.addOutput({ value: BigInt(sendAmount), address });
-
-    // Sign → Finalize → Extract
-    psbt.signInput(0, leafKey);
-    psbt.finalizeInput(0);
-    const tx = psbt.extractTransaction();
-
-    // Verify witness: [schnorr_sig, script, controlBlock]
-    const wit = tx.ins[0].witness;
-    assert.strictEqual(wit.length, 3);
-    assert.strictEqual(wit[0].length, 64); // Schnorr signature
-    assert.ok(tools.compare(wit[1], leafScript) === 0);
-    assert.ok(tools.compare(wit[2], controlBlock) === 0);
   });
 
   it('can create and sign a P2MR two-leaf tree, spending each leaf independently', () => {
@@ -295,12 +246,18 @@ describe('bitcoinjs-lib (Pay-to-Merkle-Root - BIP 360)', () => {
 
   it('can serialize and deserialize a P2MR PSBT', () => {
     const leafKey = bip32.fromSeed(rng(64), regtest);
-    const leafPubkey = toXOnly(leafKey.publicKey);
+    const otherKey = bip32.fromSeed(rng(64), regtest);
     const leafScript = bitcoin.script.fromASM(
-      `${tools.toHex(leafPubkey)} OP_CHECKSIG`,
+      `${tools.toHex(toXOnly(leafKey.publicKey))} OP_CHECKSIG`,
+    );
+    const otherScript = bitcoin.script.fromASM(
+      `${tools.toHex(toXOnly(otherKey.publicKey))} OP_CHECKSIG`,
     );
 
-    const scriptTree: Taptree = { output: leafScript };
+    const scriptTree: Taptree = [
+      { output: leafScript },
+      { output: otherScript },
+    ];
     const redeem = {
       output: leafScript,
       redeemVersion: LEAF_VERSION_TAPSCRIPT,
@@ -353,13 +310,8 @@ describe('bitcoinjs-lib (Pay-to-Merkle-Root - BIP 360)', () => {
   });
 
   it('rejects key-path spending for P2MR', () => {
-    const leafKey = bip32.fromSeed(rng(64), regtest);
-    const leafScript = bitcoin.script.fromASM(
-      `${tools.toHex(toXOnly(leafKey.publicKey))} OP_CHECKSIG`,
-    );
-
     const { output } = bitcoin.payments.p2mr({
-      scriptTree: { output: leafScript },
+      hash: Buffer.alloc(32, 9),
       network: regtest,
     });
     assert.ok(output);
@@ -375,12 +327,20 @@ describe('bitcoinjs-lib (Pay-to-Merkle-Root - BIP 360)', () => {
   });
 
   it('P2MR has no internalPubkey (unlike P2TR)', () => {
+    bitcoin.initEccLib(ecc);
     const leafKey = bip32.fromSeed(rng(64), regtest);
     const leafScript = bitcoin.script.fromASM(
       `${tools.toHex(toXOnly(leafKey.publicKey))} OP_CHECKSIG`,
     );
 
-    const scriptTree: Taptree = { output: leafScript };
+    const scriptTree: Taptree = [
+      { output: leafScript },
+      {
+        output: bitcoin.script.fromASM(
+          `${tools.toHex(toXOnly(bip32.fromSeed(rng(64), regtest).publicKey))} OP_CHECKSIG`,
+        ),
+      },
+    ];
 
     const p2mr = bitcoin.payments.p2mr({ scriptTree, network: regtest });
     const p2tr = bitcoin.payments.p2tr({

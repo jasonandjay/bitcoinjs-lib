@@ -45,9 +45,10 @@ export declare function isTaprootOutput(output: PsbtOutput, script?: Uint8Array)
  * @param inputData The original input data.
  * @param newInputData The new input data.
  * @param action The action being performed.
+ * @param prevoutIndex The output index spent by this input, for nonWitnessUtxo.
  * @throws Throws an error if the input fields are inconsistent.
  */
-export declare function checkTaprootInputFields(inputData: PsbtInput, newInputData: PsbtInput, action: string): void;
+export declare function checkTaprootInputFields(inputData: PsbtInput, newInputData: PsbtInput, action: string, prevoutIndex?: number): void;
 /**
  * Checks the taproot output fields for consistency.
  * @param outputData The original output data.

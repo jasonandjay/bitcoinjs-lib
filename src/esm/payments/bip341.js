@@ -96,12 +96,46 @@ export function findScriptPath(node, hash) {
   return undefined;
 }
 /**
+ * Every leaf in script-tree order, with the sibling hashes from that leaf up to the root.
+ * Duplicate leaves stay distinct. findScriptPath returns only the first hash match.
+ */
+export function tapleafPaths(scriptTree) {
+  return walkTapleafPaths(scriptTree).leaves;
+}
+function walkTapleafPaths(node) {
+  if (isTapleaf(node)) {
+    return {
+      hash: tapleafHash(node),
+      leaves: [{ leaf: node, path: [] }],
+    };
+  }
+  const left = walkTapleafPaths(node[0]);
+  const right = walkTapleafPaths(node[1]);
+  const hash =
+    tools.compare(left.hash, right.hash) < 0
+      ? tapBranchHash(left.hash, right.hash)
+      : tapBranchHash(right.hash, left.hash);
+  return {
+    hash,
+    leaves: [
+      ...left.leaves.map(l => ({
+        leaf: l.leaf,
+        path: [...l.path, right.hash],
+      })),
+      ...right.leaves.map(l => ({
+        leaf: l.leaf,
+        path: [...l.path, left.hash],
+      })),
+    ],
+  };
+}
+/**
  * Calculates the tapleaf hash for a given Tapleaf object.
  * @param leaf - The Tapleaf object to calculate the hash for.
  * @returns The tapleaf hash as a Buffer.
  */
 export function tapleafHash(leaf) {
-  const version = leaf.version || LEAF_VERSION_TAPSCRIPT;
+  const version = leaf.version ?? LEAF_VERSION_TAPSCRIPT;
   return bcrypto.taggedHash(
     'TapLeaf',
     tools.concat([Uint8Array.from([version]), serializeScript(leaf.output)]),

@@ -4,8 +4,9 @@ import { Payment, PaymentOpts } from './index.js';
  *
  * P2MR is a SegWit version 2 output type that commits directly to the
  * Merkle root of a script tree without an internal public key.
- * It supports only script-path spending (no key-path spend),
- * providing resistance to long exposure quantum attacks.
+ * It supports only script-path spending (no key-path spend).
+ * This follows a pinned draft specification, not an activated output type.
+ * Depth-zero trees are anyone-can-spend under that draft.
  *
  * @param a - The payment object containing the necessary data for P2MR.
  * @param opts - Optional payment options.

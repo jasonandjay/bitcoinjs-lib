@@ -44,6 +44,7 @@ export interface Payment {
     redeemVersion?: number;
     scriptTree?: Taptree;
     witness?: Uint8Array[];
+    leafIndex?: number;
 }
 export type PaymentCreator = (a: Payment, opts?: PaymentOpts) => Payment;
 export type PaymentFunction = () => Payment;

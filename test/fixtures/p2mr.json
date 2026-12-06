@@ -43,7 +43,7 @@
       }
     },
     {
-      "description": "P2MR: single leaf script tree - BIP360 test vector",
+      "description": "P2MR: unsafe depth-zero script tree (anyone-can-spend)",
       "arguments": {
         "scriptTree": {
           "output": "b617298552a72ade070667e86ca63b8f5789a9fe8731ef91202a91c9f3459007 OP_CHECKSIG",
@@ -193,7 +193,7 @@
       }
     },
     {
-      "description": "P2MR: witness from scriptTree and redeem (single leaf)",
+      "description": "P2MR: unsafe depth-zero witness (anyone-can-spend, control block is one byte)",
       "arguments": {
         "scriptTree": {
           "output": "b617298552a72ade070667e86ca63b8f5789a9fe8731ef91202a91c9f3459007 OP_CHECKSIG",
@@ -311,7 +311,7 @@
       }
     },
     {
-      "description": "P2MR: witness different version leaves - spend leaf 1 v=250 (correct controlByte=0xFB, BIP360 test vector has bug: uses 0xC1)",
+      "description": "P2MR: witness different version leaves - spend leaf 1 v=250 (control byte 0xFB)",
       "arguments": {
         "scriptTree": [
           {
@@ -677,6 +677,75 @@
         "redeem": {
           "output": "0000000000000000000000000000000000000000000000000000000000000000 OP_CHECKSIG",
           "redeemVersion": 192
+        }
+      }
+    },
+    {
+      "exception": "Hash mismatch",
+      "description": "scriptTree and address commit to different roots",
+      "arguments": {
+        "scriptTree": {
+          "output": "b617298552a72ade070667e86ca63b8f5789a9fe8731ef91202a91c9f3459007 OP_CHECKSIG",
+          "version": 192
+        },
+        "address": "bc1z4vtegvwz35ak37me39tl4a2f045u3q7xlv0pek0czjpas7avjrxqz20g2y"
+      }
+    },
+    {
+      "exception": "Hash mismatch",
+      "description": "scriptTree and output commit to different roots",
+      "arguments": {
+        "scriptTree": {
+          "output": "b617298552a72ade070667e86ca63b8f5789a9fe8731ef91202a91c9f3459007 OP_CHECKSIG",
+          "version": 192
+        },
+        "output": "OP_2 ab179431c28d3b68fb798957faf5497d69c883c6fb1e1cd9f81483d87bac90cc"
+      }
+    },
+    {
+      "exception": "0x50",
+      "description": "two-element witness whose last element starts with 0x50",
+      "arguments": {
+        "hash": "c525714a7f49c28aedbbba78c005931a81c234b2f6c99a73e4d06082adc8bf2b",
+        "witness": [
+          "51",
+          "5000"
+        ]
+      }
+    },
+    {
+      "exception": "parity bit must be 1",
+      "description": "even control byte",
+      "arguments": {
+        "hash": "c525714a7f49c28aedbbba78c005931a81c234b2f6c99a73e4d06082adc8bf2b",
+        "witness": [
+          "51",
+          "c0"
+        ]
+      }
+    },
+    {
+      "exception": "control-block length",
+      "description": "control block length is not 1+32*m",
+      "arguments": {
+        "hash": "c525714a7f49c28aedbbba78c005931a81c234b2f6c99a73e4d06082adc8bf2b",
+        "witness": [
+          "51",
+          "c1ff"
+        ]
+      }
+    },
+    {
+      "exception": "redeemVersion must be even",
+      "description": "odd redeemVersion",
+      "arguments": {
+        "scriptTree": {
+          "output": "b617298552a72ade070667e86ca63b8f5789a9fe8731ef91202a91c9f3459007 OP_CHECKSIG",
+          "version": 192
+        },
+        "redeem": {
+          "output": "b617298552a72ade070667e86ca63b8f5789a9fe8731ef91202a91c9f3459007 OP_CHECKSIG",
+          "redeemVersion": 193
         }
       }
     }

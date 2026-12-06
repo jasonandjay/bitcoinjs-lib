@@ -183,11 +183,6 @@ export function toOutputScript(address, network) {
         if (decodeBech32.data.length === 32)
           return payments.p2tr({ pubkey: decodeBech32.data }).output;
       } else if (
-        decodeBech32.version === 2 &&
-        decodeBech32.data.length === 32
-      ) {
-        return payments.p2mr({ hash: decodeBech32.data }).output;
-      } else if (
         decodeBech32.version >= FUTURE_SEGWIT_MIN_VERSION &&
         decodeBech32.version <= FUTURE_SEGWIT_MAX_VERSION &&
         decodeBech32.data.length >= FUTURE_SEGWIT_MIN_SIZE &&
@@ -197,6 +192,9 @@ export function toOutputScript(address, network) {
           console.warn(FUTURE_SEGWIT_VERSION_WARNING);
           WARNING_STATES[1] = true;
         }
+        // BIP360 is still a draft: preserve the future-segwit diagnostic.
+        if (decodeBech32.version === 2 && decodeBech32.data.length === 32)
+          return payments.p2mr({ hash: decodeBech32.data }).output;
         return bscript.compile([
           decodeBech32.version + FUTURE_SEGWIT_VERSION_DIFF,
           decodeBech32.data,

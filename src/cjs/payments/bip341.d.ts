@@ -53,6 +53,14 @@ export declare function toHashTree(scriptTree: Taptree): HashTree;
  */
 export declare function findScriptPath(node: HashTree, hash: Uint8Array): Uint8Array[] | undefined;
 /**
+ * Every leaf in script-tree order, with the sibling hashes from that leaf up to the root.
+ * Duplicate leaves stay distinct. findScriptPath returns only the first hash match.
+ */
+export declare function tapleafPaths(scriptTree: Taptree): {
+    leaf: Tapleaf;
+    path: Uint8Array[];
+}[];
+/**
  * Calculates the tapleaf hash for a given Tapleaf object.
  * @param leaf - The Tapleaf object to calculate the hash for.
  * @returns The tapleaf hash as a Buffer.
