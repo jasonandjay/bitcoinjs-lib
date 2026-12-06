@@ -231,6 +231,10 @@ export class Psbt {
 
   combine(...those: Psbt[]): this {
     this.data.combine(...those.map(o => o.data));
+    const c = this.__CACHE;
+    c.__FEE = undefined;
+    c.__FEE_RATE = undefined;
+    c.__EXTRACTED_TX = undefined;
     return this;
   }
 
@@ -604,14 +608,14 @@ export class Psbt {
 
     pubkey = pubkey && toXOnly(pubkey);
     const allHashses = pubkey
-      ? getTaprootHashesForSig(
+      ? getTaprootHashesForSigValidation(
           inputIndex,
           input,
           this.data.inputs,
           pubkey,
           this.__CACHE,
         )
-      : getAllTaprootHashesForSig(
+      : getAllTaprootHashesForSigValidation(
           inputIndex,
           input,
           this.data.inputs,
@@ -1056,7 +1060,7 @@ export class Psbt {
         `Need Schnorr Signer to sign taproot input #${inputIndex}.`,
       );
 
-    const hashesForSig = getTaprootHashesForSig(
+    const hashesForSig = getTaprootHashesForSigning(
       inputIndex,
       input,
       this.data.inputs,
@@ -1110,6 +1114,12 @@ export class Psbt {
         this.data.inputs[inputIndex],
         inputIndex,
       );
+    }
+    if (updateData.nonWitnessUtxo || updateData.witnessUtxo) {
+      const c = this.__CACHE;
+      c.__FEE = undefined;
+      c.__FEE_RATE = undefined;
+      c.__EXTRACTED_TX = undefined;
     }
     return this;
   }
@@ -1633,32 +1643,8 @@ function getHashForSig(
   checkSighashTypeAllowed(sighashType, sighashTypes);
 
   let hash: Uint8Array;
-  let prevout: Output;
-
-  if (input.nonWitnessUtxo) {
-    const nonWitnessUtxoTx = nonWitnessUtxoTxFromCache(
-      cache,
-      input,
-      inputIndex,
-    );
-
-    const prevoutHash = unsignedTx.ins[inputIndex].hash;
-    const utxoHash = nonWitnessUtxoTx.getHash();
-
-    // If a non-witness UTXO is provided, its hash must match the hash specified in the prevout
-    if (tools.compare(prevoutHash, utxoHash) !== 0) {
-      throw new Error(
-        `Non-witness UTXO hash for input #${inputIndex} doesn't match the hash specified in the prevout`,
-      );
-    }
-
-    const prevoutIndex = unsignedTx.ins[inputIndex].index;
-    prevout = nonWitnessUtxoTx.outs[prevoutIndex] as Output;
-  } else if (input.witnessUtxo) {
-    prevout = input.witnessUtxo;
-  } else {
-    throw new Error('Need a Utxo input item for signing');
-  }
+  const prevout = getUtxoForInput(inputIndex, input, cache);
+  if (!prevout) throw new Error('Need a Utxo input item for signing');
 
   const { meaningfulScript, type } = getMeaningfulScript(
     prevout.script,
@@ -1720,7 +1706,7 @@ function getHashForSig(
   };
 }
 
-function getAllTaprootHashesForSig(
+function getAllTaprootHashesForSigValidation(
   inputIndex: number,
   input: PsbtInput,
   inputs: PsbtInput[],
@@ -1742,7 +1728,13 @@ function getAllTaprootHashesForSig(
   }
 
   const allHashes = allPublicKeys.map(publicKey =>
-    getTaprootHashesForSig(inputIndex, input, inputs, publicKey, cache),
+    getTaprootHashesForSigValidation(
+      inputIndex,
+      input,
+      inputs,
+      publicKey,
+      cache,
+    ),
   );
 
   return allHashes.flat();
@@ -1761,7 +1753,7 @@ function trimTaprootSig(signature: Uint8Array): Uint8Array {
   return signature.length === 64 ? signature : signature.subarray(0, 64);
 }
 
-function getTaprootHashesForSig(
+function getTaprootHashesForSigning(
   inputIndex: number,
   input: PsbtInput,
   inputs: PsbtInput[],
@@ -1770,10 +1762,59 @@ function getTaprootHashesForSig(
   tapLeafHashToSign?: Uint8Array,
   allowedSighashTypes?: number[],
 ): { pubkey: Uint8Array; hash: Uint8Array; leafHash?: Uint8Array }[] {
-  const unsignedTx = cache.__TX;
-
   const sighashType = input.sighashType || Transaction.SIGHASH_DEFAULT;
   checkSighashTypeAllowed(sighashType, allowedSighashTypes);
+
+  const keySpend = Boolean(input.tapInternalKey && !tapLeafHashToSign);
+
+  return getTaprootHashesForSig(
+    inputIndex,
+    input,
+    inputs,
+    pubkey,
+    cache,
+    keySpend,
+    sighashType,
+    tapLeafHashToSign,
+  );
+}
+
+function getTaprootHashesForSigValidation(
+  inputIndex: number,
+  input: PsbtInput,
+  inputs: PsbtInput[],
+  pubkey: Uint8Array,
+  cache: PsbtCache,
+): { pubkey: Uint8Array; hash: Uint8Array; leafHash?: Uint8Array }[] {
+  const sighashType = input.sighashType || Transaction.SIGHASH_DEFAULT;
+  const keySpend = Boolean(input.tapKeySig);
+  return getTaprootHashesForSig(
+    inputIndex,
+    input,
+    inputs,
+    pubkey,
+    cache,
+    keySpend,
+    sighashType,
+  );
+}
+
+/*
+ * This helper method is used for both generating a hash for signing as well for validating;
+ * thus depending on context key spend can be detected either with tapInternalKey with no leaves
+ * or tapKeySig (note tapKeySig is a signature to the prevout pk, so tapInternalKey is not needed).
+ */
+function getTaprootHashesForSig(
+  inputIndex: number,
+  input: PsbtInput,
+  inputs: PsbtInput[],
+  pubkey: Uint8Array,
+  cache: PsbtCache,
+  keySpend: boolean,
+  sighashType: number,
+  tapLeafHashToSign?: Uint8Array,
+): { pubkey: Uint8Array; hash: Uint8Array; leafHash?: Uint8Array }[] {
+  const unsignedTx = cache.__TX;
 
   const prevOuts: Output[] = inputs.map((i, index) =>
     getScriptAndAmountFromUtxo(index, i, cache),
@@ -1782,7 +1823,7 @@ function getTaprootHashesForSig(
   const values = prevOuts.map(o => o.value);
 
   const hashes = [];
-  if (input.tapInternalKey && !tapLeafHashToSign) {
+  if (keySpend) {
     const outputKey =
       getPrevoutTaprootKey(inputIndex, input, cache) || Uint8Array.from([]);
     if (tools.compare(toXOnly(pubkey), outputKey) === 0) {
@@ -1891,7 +1932,6 @@ function getScriptFromInput(
   input: PsbtInput,
   cache: PsbtCache,
 ): GetScriptReturn {
-  const unsignedTx = cache.__TX;
   const res: GetScriptReturn = {
     script: null,
     isSegwit: false,
@@ -1905,17 +1945,8 @@ function getScriptFromInput(
   } else if (input.redeemScript) {
     res.script = input.redeemScript;
   } else {
-    if (input.nonWitnessUtxo) {
-      const nonWitnessUtxoTx = nonWitnessUtxoTxFromCache(
-        cache,
-        input,
-        inputIndex,
-      );
-      const prevoutIndex = unsignedTx.ins[inputIndex].index;
-      res.script = nonWitnessUtxoTx.outs[prevoutIndex].script;
-    } else if (input.witnessUtxo) {
-      res.script = input.witnessUtxo.script;
-    }
+    const prevout = getUtxoForInput(inputIndex, input, cache);
+    if (prevout) res.script = prevout.script;
   }
   if (input.witnessScript || isP2WPKH(res.script!)) {
     res.isSegwit = true;
@@ -2071,14 +2102,9 @@ function inputFinalizeGetAmts(
         input.finalScriptWitness,
       );
     }
-    if (input.witnessUtxo) {
-      inputAmount += input.witnessUtxo.value;
-    } else if (input.nonWitnessUtxo) {
-      const nwTx = nonWitnessUtxoTxFromCache(cache, input, idx);
-      const vout = tx.ins[idx].index;
-      const out = nwTx.outs[vout] as Output;
-      inputAmount += out.value;
-    }
+    const prevout = getUtxoForInput(idx, input, cache);
+    if (!prevout) throw new Error(`Need a Utxo input item for input #${idx}`);
+    inputAmount += prevout.value;
   });
   const outputAmount = (tx.outs as Output[]).reduce(
     (total, o) => total + o.value,
@@ -2106,6 +2132,43 @@ function nonWitnessUtxoTxFromCache(
   return c[inputIndex];
 }
 
+function getUtxoForInput(
+  inputIndex: number,
+  input: PsbtInput,
+  cache: PsbtCache,
+): Output | undefined {
+  if (input.nonWitnessUtxo) {
+    const nonWitnessUtxoTx = nonWitnessUtxoTxFromCache(
+      cache,
+      input,
+      inputIndex,
+    );
+    const txInput = cache.__TX.ins[inputIndex];
+    if (tools.compare(txInput.hash, nonWitnessUtxoTx.getHash()) !== 0) {
+      throw new Error(
+        `Non-witness UTXO hash for input #${inputIndex} doesn't match the hash specified in the prevout`,
+      );
+    }
+    const prevout = nonWitnessUtxoTx.outs[txInput.index];
+    if (!prevout) {
+      throw new Error(
+        `Non-witness UTXO for input #${inputIndex} has no output #${txInput.index}`,
+      );
+    }
+    if (
+      input.witnessUtxo &&
+      (input.witnessUtxo.value !== prevout.value ||
+        tools.compare(input.witnessUtxo.script, prevout.script) !== 0)
+    ) {
+      throw new Error(
+        `Witness UTXO for input #${inputIndex} doesn't match the non-witness UTXO`,
+      );
+    }
+    return prevout;
+  }
+  return input.witnessUtxo;
+}
+
 function getScriptFromUtxo(
   inputIndex: number,
   input: PsbtInput,
@@ -2120,22 +2183,9 @@ function getScriptAndAmountFromUtxo(
   input: PsbtInput,
   cache: PsbtCache,
 ): { script: Uint8Array; value: bigint } {
-  if (input.witnessUtxo !== undefined) {
-    return {
-      script: input.witnessUtxo.script,
-      value: input.witnessUtxo.value,
-    };
-  } else if (input.nonWitnessUtxo !== undefined) {
-    const nonWitnessUtxoTx = nonWitnessUtxoTxFromCache(
-      cache,
-      input,
-      inputIndex,
-    );
-    const o = nonWitnessUtxoTx.outs[cache.__TX.ins[inputIndex].index];
-    return { script: o.script, value: o.value };
-  } else {
-    throw new Error("Can't find pubkey in input without Utxo data");
-  }
+  const prevout = getUtxoForInput(inputIndex, input, cache);
+  if (!prevout) throw new Error("Can't find pubkey in input without Utxo data");
+  return prevout;
 }
 
 function pubkeyInInput(
